@@ -24,6 +24,7 @@ local item_types = require("main.src.item_types")
 local runtime_state = require("main.src.runtime_state")
 local client_scope = require("main.src.client_scope")
 local sync_snapshot = require("main.src.sync_snapshot")
+local server_console = require("main.src.server_console")
 local vehicle_types = require("main.src.vehicle_types")
 
 local state = runtime_state.get()
@@ -224,6 +225,8 @@ function src.binary(bytes)
 end
 
 src.blob = src.binary
+
+server_console.install(state, src, network)
 
 local function non_src_grace_ticks()
 	local tps = tonumber(server and server.TPS) or 60

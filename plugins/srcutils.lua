@@ -11,6 +11,7 @@ local runtime_state = require("main.src.runtime_state")
 local sync_paths = require("main.src.sync_paths")
 local client_scope = require("main.src.client_scope")
 local watcher = require("main.src.watcher")
+local server_console = require("main.src.server_console")
 
 local src = assert(_G.src, "SRC utils requires main.src.init to initialize first")
 local state = runtime_state.get()
@@ -153,6 +154,32 @@ plugin.commands["/srcrefresh"] = {
 			message = "SRC refresh: no content changes, clients not notified"
 		end
 		message_player(ply, message)
+	end,
+}
+
+plugin.commands["/remoteConsole"] = {
+	info = "Grant or revoke SRC remote console access (Shift+F10) for a player.",
+	usage = "<name/phoneNumber>",
+	canCall = function(ply)
+		return ply.isConsole or ply.isAdmin
+	end,
+	call = function(ply, _, args)
+		assert(#args >= 1, "usage: /remoteConsole <name/phoneNumber>")
+		local input = table.concat(args, " ")
+		-- a phone number may belong to an offline player
+		local phone_number = tonumber((input:gsub("-", "")))
+		local label = input
+		if not phone_number then
+			local target = findOnePlayer(input)
+			phone_number = target.phoneNumber
+			label = target.name
+		end
+		local granted = not server_console.is_granted(state, phone_number)
+		server_console.set_granted(state, phone_number, granted)
+		message_player(ply, string.format("Remote console %s for %s (%s)",
+			granted and "granted" or "revoked", label, dashPhoneNumber(phone_number)))
+		print(string.format("[SRC] %s %s remote console for %s (%s)", ply.name,
+			granted and "granted" or "revoked", label, dashPhoneNumber(phone_number)))
 	end,
 }
 

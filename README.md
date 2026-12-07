@@ -80,6 +80,8 @@ For example, set `config.src.disableClientTiremarks = true` in the server Lua co
 
 `disableDiscordJoin` and `hideDiscordDetails` travel the same way (`HELLO_ACK`, `INDEX_RES`, `REFRESH_NOTICE`), are cleared when the server session ends, and can only restrict a client's own Discord settings, never enable them. Clients publish only a hash of the server's `ip:port` as the join secret, and servers that are not SRC-enabled always show generic presence.
 
+The SRC client console mirrors everything printed through Lua `print` (RosaServerCore command output, admin logs, SRC logs) plus the last 300 lines on open. Output written natively by RosaServer, such as Lua error reports and engine messages, does not pass through Lua and is not mirrored. Input runs through the `ConsoleInput` hook exactly like the server terminal and is echoed with the sender's name and phone number. Access is its own grant, independent of admin and moderator status: `/remoteConsole <name/phoneNumber>` (admins and the server console) toggles it for an online player or a phone number, and grants persist in `remoteConsole.json` in the server working directory. A granted player can read and run commands. Grants are checked server-side on every input and every tick; a client that loses access stops receiving output immediately.
+
 `clientRoot` is the server-side directory tree that gets indexed and synced to SRC clients.
 
 Current layout under `clientRoot`:
