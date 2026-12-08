@@ -158,28 +158,28 @@ plugin.commands["/srcrefresh"] = {
 }
 
 plugin.commands["/remoteConsole"] = {
-	info = "Grant or revoke SRC remote console access (Shift+F10) for a player.",
-	usage = "<name/phoneNumber>",
+	info = "Grant or revoke SRC remote console access (Shift+F10) for an account.",
+	usage = "<phoneNumber/name>",
+	-- the grant can run console eval, i.e. arbitrary Lua on the host; in-game admins must not self-grant it
 	canCall = function(ply)
-		return ply.isConsole or ply.isAdmin
+		return ply.isConsole
+	end,
+	autoComplete = function(args)
+		local result = args[1] and autoCompleteAccount(args[1])
+		if result then
+			args[1] = result
+		end
 	end,
 	call = function(ply, _, args)
-		assert(#args >= 1, "usage: /remoteConsole <name/phoneNumber>")
-		local input = table.concat(args, " ")
-		-- a phone number may belong to an offline player
-		local phone_number = tonumber((input:gsub("-", "")))
-		local label = input
-		if not phone_number then
-			local target = findOnePlayer(input)
-			phone_number = target.phoneNumber
-			label = target.name
-		end
-		local granted = not server_console.is_granted(state, phone_number)
-		server_console.set_granted(state, phone_number, granted)
-		message_player(ply, string.format("Remote console %s for %s (%s)",
-			granted and "granted" or "revoked", label, dashPhoneNumber(phone_number)))
-		print(string.format("[SRC] %s %s remote console for %s (%s)", ply.name,
-			granted and "granted" or "revoked", label, dashPhoneNumber(phone_number)))
+		assert(#args >= 1, "usage")
+		-- like /mod: only accounts the server knows, online or not, so a typo cannot grant a stranger
+		local acc = findOneAccount(table.remove(args, 1))
+		local granted = not server_console.is_granted(state, acc.phoneNumber)
+		server_console.set_granted(state, acc.phoneNumber, granted)
+		local message = string.format("%s remote console for %s (%s)",
+			granted and "Granted" or "Revoked", acc.name, dashPhoneNumber(acc.phoneNumber))
+		message_player(ply, message)
+		print(string.format("[SRC] %s: %s", ply.name, message))
 	end,
 }
 

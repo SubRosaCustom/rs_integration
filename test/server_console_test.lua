@@ -7,6 +7,9 @@ package.loaded["main.src.log"] = {
 	warn = function(format, ...)
 		warnings[#warnings + 1] = string.format(format, ...)
 	end,
+	warn_limited = function(_, _, format, ...)
+		warnings[#warnings + 1] = string.format(format, ...)
+	end,
 }
 
 local printed = {}
@@ -14,7 +17,7 @@ _G.print = function(...)
 	printed[#printed + 1] = table.concat({ ... }, "\t")
 end
 
-local hooks, handlers, sent, console_inputs = {}, {}, {}, {}
+local hooks, sent, console_inputs = {}, {}, {}
 _G.hook = {
 	add = function(name, _, fn)
 		hooks[name] = fn
@@ -25,18 +28,17 @@ _G.hook = {
 	end,
 }
 
-local src = {
-	onClientEvent = function(name, fn)
-		handlers[name] = fn
-	end,
-	emitClientEvent = function(player, name, ...)
-		sent[#sent + 1] = { player = player, name = name, args = { ... }, }
+-- console traffic is CONSOLE_* sync frames, not Lua events
+package.loaded["main.src.network_session"] = {
+	enqueue_frame = function(_, connection, frame_type, payload)
+		sent[#sent + 1] = { player = connection.player, name = frame_type, payload = payload, }
+		return true
 	end,
 }
 
 local admin = { name = "admin", phoneNumber = 1, isAdmin = false, isActive = true, }
 local moderator = { name = "mod", phoneNumber = 2, isAdmin = false, isActive = true, }
-local guest = { name = "guest", phoneNumber = 3, isAdmin = true, isActive = true, }
+local guest = { name = "gu\27[2Kest", phoneNumber = 3, isAdmin = true, isActive = true, }
 local connections = {}
 for _, player in ipairs({ admin, moderator, guest, }) do
 	connections[player] = { is_open = true, player = player, }
@@ -54,8 +56,8 @@ server_console.GRANTS_PATH = os.tmpname()
 local grants_file = assert(io.open(server_console.GRANTS_PATH, "wb"))
 grants_file:write('{"phoneNumbers":[1,2]}')
 grants_file:close()
-server_console.install(state, src, network)
-server_console.install(state, src, network)
+server_console.install(state, network)
+server_console.install(state, network)
 
 local function take(name)
 	local found = {}
@@ -71,29 +73,31 @@ end
 print("before", 1)
 assert(printed[1] == "before\t1", "original print still runs")
 
-handlers["src.console.subscribe"](connections[admin], true)
-handlers["src.console.subscribe"](connections[moderator], true)
-handlers["src.console.subscribe"](connections[guest], true)
-local access = take("src.console.access")
+state.console_subscribe(connections[admin], true)
+state.console_subscribe(connections[moderator], true)
+state.console_subscribe(connections[guest], true)
+local access = take("CONSOLE_ACCESS")
 assert(#access == 3)
-assert(access[1].args[1] == true and access[1].args[2] == true, "admin reads and writes")
-assert(access[2].args[1] == true and access[2].args[2] == true, "granted player reads and writes")
-assert(access[3].args[1] == false and access[3].args[2] == false, "admin status alone grants nothing")
+assert(access[1].payload.canRead == true and access[1].payload.canWrite == true, "admin reads and writes")
+assert(access[2].payload.canRead == true and access[2].payload.canWrite == true, "granted player reads and writes")
+assert(access[3].payload.canRead == false and access[3].payload.canWrite == false, "admin status alone grants nothing")
 
 hooks.Logic()
-local output = take("src.console.output")
+local output = take("CONSOLE_OUTPUT")
 assert(#output == 2, "history goes to readers only")
-assert(output[1].args[1] == "before\t1\n")
+assert(output[1].payload.text == "before\t1\n")
 
-handlers["src.console.input"](connections[guest], "ban someone")
-assert(#warnings == 1)
+assert(warnings[1]:find("mirroring Lua print only", 1, true), "missing native capture is reported")
+state.console_input(connections[guest], "ban someone")
+assert(#warnings == 2, "refused input is logged")
 assert(#console_inputs == 0, "guest input refused")
-handlers["src.console.input"](connections[admin], "/mode\r\nround")
+state.console_input(connections[admin], "/mode\r\nround")
 assert(console_inputs[1] == "/moderound", "control characters stripped")
 
 hooks.Logic()
-output = take("src.console.output")
-assert(#output == 2 and output[1].args[1]:find("admin %(1%):"), "input echoed to readers")
+output = take("CONSOLE_OUTPUT")
+assert(#output == 2 and output[1].payload.text:find("admin %(1%):"), "input echoed to readers")
+assert(warnings[2]:find("gu[2Kest", 1, true) and not warnings[2]:find("\27", 1, true), "names lose escape characters")
 for _, event in ipairs(output) do
 	assert(event.player ~= guest, "guest never receives output")
 end
@@ -104,15 +108,50 @@ local saved = assert(io.open(server_console.GRANTS_PATH, "rb")):read("*a")
 assert(saved:find("%[1%]"), "revocation persisted: " .. saved)
 print("secret")
 hooks.Logic()
-access = take("src.console.access")
-assert(#access == 1 and access[1].player == moderator and access[1].args[1] == false, "revoked player loses access")
-handlers["src.console.subscribe"](connections[admin], false)
+access = take("CONSOLE_ACCESS")
+assert(#access == 1 and access[1].player == moderator and access[1].payload.canRead == false, "revoked player loses access")
+state.console_subscribe(connections[admin], false)
 print("after")
 hooks.Logic()
-assert(#take("src.console.output") == 0, "unsubscribed and unpermitted players get nothing")
+assert(#take("CONSOLE_OUTPUT") == 0, "unsubscribed and unpermitted players get nothing")
 
 connections[moderator].is_open = false
 hooks.Logic()
 assert(state.console_subscribers[connections[moderator]] == nil, "closed connections are dropped")
 os.remove(server_console.GRANTS_PATH)
 io.stdout:write("server_console_test: ok\n")
+
+-- with rs_utils capture, stdout is drained natively and print is left alone
+package.loaded["main.src.server_console"] = nil
+local native_output = { text = "boot\n", dropped = 0, }
+_G.srcIntegrationNative = {
+	drainConsoleOutput = function()
+		local output = native_output
+		native_output = { text = "", dropped = 0, }
+		return output
+	end,
+}
+local plain_print = function() end
+_G.print = plain_print
+hooks = {}
+local native_state = { config = {}, }
+local native_console = require("main.src.server_console")
+native_console.GRANTS_PATH = os.tmpname()
+local native_grants = assert(io.open(native_console.GRANTS_PATH, "wb"))
+native_grants:write('{"phoneNumbers":[1]}')
+native_grants:close()
+native_console.install(native_state, network)
+assert(_G.print == plain_print, "print is not wrapped when native capture works")
+connections[admin].is_open = true
+native_state.console_subscribe(connections[admin], true)
+sent = {}
+native_output = { text = "\27[31mLua error\n", dropped = 12, }
+hooks.Logic()
+output = take("CONSOLE_OUTPUT")
+assert(#output == 1, "one chunk per tick")
+assert(output[1].payload.text:find("boot\n", 1, true), "startup output is kept as history")
+assert(output[1].payload.text:find("12 bytes of console output dropped", 1, true), "drops are reported")
+assert(output[1].payload.text:find("Lua error", 1, true), "native output reaches readers")
+os.remove(native_console.GRANTS_PATH)
+_G.srcIntegrationNative = nil
+io.stdout:write("server_console_test native: ok\n")

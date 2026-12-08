@@ -226,7 +226,7 @@ end
 
 src.blob = src.binary
 
-server_console.install(state, src, network)
+server_console.install(state, network)
 
 local function non_src_grace_ticks()
 	local tps = tonumber(server and server.TPS) or 60

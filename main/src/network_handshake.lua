@@ -225,6 +225,20 @@ local function handle_error_report(_, connection, payload)
 	log.warn("client error (%s): %s", client_id(connection), sanitize_log_text(payload.error))
 end
 
+local function handle_console_subscribe(state, connection, payload)
+	local client = require_hello(state, connection, "CONSOLE_SUBSCRIBE")
+	if client and state.console_subscribe and refresh_client_player_binding(state, connection, client) then
+		state.console_subscribe(connection, payload.open)
+	end
+end
+
+local function handle_console_input(state, connection, payload)
+	local client = require_hello(state, connection, "CONSOLE_INPUT")
+	if client and state.console_input and refresh_client_player_binding(state, connection, client) then
+		state.console_input(connection, payload.line)
+	end
+end
+
 local FRAME_HANDLERS = {
 	SRC_PING = handle_ping,
 	HELLO = handle_hello,
@@ -234,6 +248,8 @@ local FRAME_HANDLERS = {
 	SYNC_READY = handle_sync_ready,
 	EVENTS_UDP_READY = handle_udp_ready,
 	ERROR_REPORT = handle_error_report,
+	CONSOLE_SUBSCRIBE = handle_console_subscribe,
+	CONSOLE_INPUT = handle_console_input,
 }
 
 local function handle_frame(state, connection, frame)

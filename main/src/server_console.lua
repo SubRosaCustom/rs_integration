@@ -2,10 +2,11 @@
 -- clients and runs their input through the ConsoleInput hook, like the real console.
 local json = require("main.json")
 local log = require("main.src.log")
+local network_session = require("main.src.network_session")
 
 local server_console = {}
 
-local HISTORY_LINES = 300
+local HISTORY_BYTES = 64 * 1024
 local MAX_INPUT_BYTES = 1024
 local MAX_PENDING_BYTES = 256 * 1024
 local MAX_CHUNK_BYTES = 16 * 1024
@@ -38,10 +39,13 @@ local function save_grants(grants)
 		phone_numbers[#phone_numbers + 1] = tonumber(phone_number)
 	end
 	table.sort(phone_numbers)
-	local file = assert(io.open(server_console.GRANTS_PATH, "wb"),
-		string.format("failed to open %s", server_console.GRANTS_PATH))
-	file:write(json.encode({ phoneNumbers = phone_numbers, }))
-	file:close()
+	-- write then rename, so a crash mid-write cannot leave a corrupt grant file
+	local temporary_path = server_console.GRANTS_PATH .. ".tmp"
+	local file = assert(io.open(temporary_path, "wb"),
+		string.format("failed to open %s", temporary_path))
+	assert(file:write(json.encode({ phoneNumbers = phone_numbers, })))
+	assert(file:close())
+	assert(os.rename(temporary_path, server_console.GRANTS_PATH))
 end
 
 function server_console.is_granted(state, phone_number)
@@ -72,10 +76,14 @@ local function append_pending(subscriber, text)
 end
 
 local function capture(state, text)
+	if text == "" then
+		return
+	end
 	local history = state.console_history
 	history[#history + 1] = text
-	if #history > HISTORY_LINES then
-		table.remove(history, 1)
+	state.console_history_bytes = state.console_history_bytes + #text
+	while state.console_history_bytes > HISTORY_BYTES and #history > 1 do
+		state.console_history_bytes = state.console_history_bytes - #table.remove(history, 1)
 	end
 	for _, subscriber in pairs(state.console_subscribers) do
 		if subscriber.can_read then
@@ -84,11 +92,14 @@ local function capture(state, text)
 	end
 end
 
-local function send_access(src, player, subscriber)
-	src.emitClientEvent(player, "src.console.access", subscriber.can_read, subscriber.can_write)
+local function send_access(state, connection, subscriber)
+	network_session.enqueue_frame(state, connection, "CONSOLE_ACCESS", {
+		canRead = subscriber.can_read,
+		canWrite = subscriber.can_write,
+	})
 end
 
-local function flush(subscriber, src, player)
+local function flush(state, connection, subscriber)
 	if subscriber.dropped then
 		subscriber.dropped = false
 		table.insert(subscriber.pending, 1, "\27[33m[console output dropped: client fell behind]\27[0m\n")
@@ -106,12 +117,29 @@ local function flush(subscriber, src, player)
 			size = size + #text
 		end
 		subscriber.pending_bytes = math.max(0, subscriber.pending_bytes - size)
-		src.emitClientEvent(player, "src.console.output", table.concat(parts))
+		network_session.enqueue_frame(state, connection, "CONSOLE_OUTPUT", {text = table.concat(parts)})
 		sent = sent + size
 	end
 end
 
-local function tick(state, src, network)
+-- rs_utils copies everything written to stdout (Lua print, Lua errors, engine
+-- and RosaServer messages); nil when that capture is unavailable
+local function drain_native()
+	local native = rawget(_G, "srcIntegrationNative")
+	local drain = native and native.drainConsoleOutput
+	return drain and drain()
+end
+
+local function tick(state, network)
+	if state.console_native then
+		local output = drain_native()
+		if output then
+			if output.dropped > 0 then
+				capture(state, string.format("\27[33m[%d bytes of console output dropped]\27[0m\n", output.dropped))
+			end
+			capture(state, output.text)
+		end
+	end
 	for connection, subscriber in pairs(state.console_subscribers) do
 		local player = network.get_connection_player(state, connection)
 		if not connection.is_open or not player or not player.isActive then
@@ -127,16 +155,16 @@ local function tick(state, src, network)
 					subscriber.pending, subscriber.pending_bytes = {}, 0
 				end
 				subscriber.can_read, subscriber.can_write = can_read, can_write
-				send_access(src, player, subscriber)
+				send_access(state, connection, subscriber)
 			end
 			if subscriber.can_read then
-				flush(subscriber, src, player)
+				flush(state, connection, subscriber)
 			end
 		end
 	end
 end
 
-local function on_subscribe(state, src, network, connection, open)
+local function on_subscribe(state, network, connection, open)
 	local player = network.get_connection_player(state, connection)
 	if not player or not player.isActive then
 		return
@@ -158,7 +186,14 @@ local function on_subscribe(state, src, network, connection, open)
 			append_pending(subscriber, text)
 		end
 	end
-	send_access(src, player, subscriber)
+	send_access(state, connection, subscriber)
+end
+
+local refused_input_warnings = {}
+
+-- player names and input must not carry terminal escapes: ESC[2K\r could erase the attribution line
+local function sanitize(text)
+	return (tostring(text):gsub("%c", ""))
 end
 
 local function on_input(state, network, connection, line)
@@ -169,24 +204,32 @@ local function on_input(state, network, connection, line)
 	end
 	local _, can_write = server_console.access(state, player)
 	if not can_write then
-		log.warn("console input refused for %s (%s)", player.name, tostring(player.phoneNumber))
+		-- any SRC client can send this event; limit the log so spam can't flood the console
+		log.warn_limited(refused_input_warnings, "refused", "console input refused for %s (%s)",
+			sanitize(player.name), tostring(player.phoneNumber))
 		return
 	end
-	line = line:sub(1, MAX_INPUT_BYTES):gsub("[%c]", "")
+	line = sanitize(line:sub(1, MAX_INPUT_BYTES))
 	if line == "" then
 		return
 	end
-	print(string.format("\27[36m[SRC console] %s (%s):\27[0m %s", player.name, tostring(player.phoneNumber), line))
+	print(string.format("\27[36m[SRC console] %s (%s):\27[0m %s", sanitize(player.name), tostring(player.phoneNumber), line))
 	hook.run("ConsoleInput", line)
 end
 
-function server_console.install(state, src, network)
+function server_console.install(state, network)
 	state.console_history = state.console_history or {}
 	state.console_grants = state.console_grants or load_grants()
+	state.console_history_bytes = state.console_history_bytes or 0
 	state.console_subscribers = state.console_subscribers or {}
 
-	-- wrap print once per Lua state; RosaServer joins arguments with tabs
-	if not state.console_original_print then
+	local output = drain_native()
+	state.console_native = output ~= nil
+	if output then
+		capture(state, output.text)
+	elseif not state.console_original_print then
+		-- without rs_utils capture only Lua print is mirrored; RosaServer joins arguments with tabs
+		log.warn("rs_utils console capture unavailable; mirroring Lua print only")
 		state.console_original_print = print
 		_G.print = function(...)
 			state.console_original_print(...)
@@ -203,23 +246,19 @@ function server_console.install(state, src, network)
 		capture(state, text)
 	end
 	state.console_tick = function()
-		tick(state, src, network)
+		tick(state, network)
 	end
 	state.console_subscribe = function(connection, open)
-		on_subscribe(state, src, network, connection, open)
+		on_subscribe(state, network, connection, open)
 	end
 	state.console_input = function(connection, line)
 		on_input(state, network, connection, line)
 	end
 
+	-- CONSOLE_SUBSCRIBE and CONSOLE_INPUT frames reach state.console_subscribe/console_input
+	-- through network_handshake
 	if not state.console_registered then
 		state.console_registered = true
-		src.onClientEvent("src.console.subscribe", function(connection, open)
-			state.console_subscribe(connection, open)
-		end)
-		src.onClientEvent("src.console.input", function(connection, line)
-			state.console_input(connection, line)
-		end)
 		hook.add("Logic", "main.src.console", function()
 			state.console_tick()
 		end)
