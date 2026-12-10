@@ -280,3 +280,23 @@ function vehicleTypes.new(name, controllableState, usesExternalModel, price, mas
 ---@return VehicleType vehicleType The cloned vehicle type.
 ---@overload fun(sourceRef: integer|string|VehicleType, overrides: SrcVehicleTypeOverrides): VehicleType
 function vehicleTypes.clone(sourceRef, targetIndex, overrides) end
+
+---Native helpers from rs_utils, set by `require("librosaserver_src_integration")`.
+---rs_integration uses them internally; plugins should prefer the `src`, `itemTypes`
+---and `vehicleTypes` APIs.
+---@class SrcIntegrationNative
+---@field loadITM fun(itemTypeIndex: integer, modelPath: string) Load an ITM model into an item type slot.
+---@field loadIT3 fun(itemTypeIndex: integer, modelPath: string) Load an IT3 model into an item type slot.
+---@field clearCustomItemTypeSlots fun() Reset custom item type slots.
+---@field loadSBV fun(vehicleTypeIndex: integer, modelName: string) Load an SBV model into a vehicle type slot.
+---@field clearCustomVehicleTypeSlots fun() Reset custom vehicle type slots.
+---@field setupVehicleTypeNew fun(vehicleTypeIndex: integer, initialWheelFlags: integer, wheelRadius: number, wheelMass: number)
+---@field setupObjectTypeWeight fun(vehicleTypeIndex: integer)
+---@field randomToken fun(): string Random token for SRC UDP binding.
+---@field sendPacket fun(address: string, port: integer, bytes: string): integer Send a UDP packet on the game socket; returns bytes sent, 0 when the socket would block. Errors on an invalid IPv4 address.
+---@field drainSrcPackets fun(): { packets: { address: string, port: integer, data: string }[], vanillaPending: boolean, drained: integer } Take queued SRC UDP packets.
+---@field udpStats fun(): { eagain: number, sndbuf: integer, rcvbuf: integer }
+---@field currentPacketEndpoint fun(): { address: string, port: integer } Source of the packet the game is processing.
+---@field drainConsoleOutput fun(): { text: string, dropped: integer }? Take captured stdout since the last call; `dropped` counts bytes discarded because the 1 MiB buffer filled. Nil when stdout capture could not start (older rs_utils returns no function at all).
+---@type SrcIntegrationNative
+srcIntegrationNative = nil
