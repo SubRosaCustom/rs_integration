@@ -22,9 +22,29 @@ _G.hook = {
 	add = function(name, _, fn)
 		hooks[name] = fn
 	end,
-	run = function(name, line)
+	run = function(name, data)
+		if name == "ConsoleAutoComplete" then
+			assert(not data.response:find("%[", 1), "autocomplete errors are caught")
+			data.response = "/kick " .. data.response:match("%S+$")
+			return
+		end
 		assert(name == "ConsoleInput")
-		console_inputs[#console_inputs + 1] = line
+		console_inputs[#console_inputs + 1] = data
+	end,
+	plugins = {
+		admin = {
+			isEnabled = true,
+			commands = {
+				["/kick"] = { info = "Kick a player.", usage = "<player>", },
+				["/kill"] = { info = "Kill a player.", alias = { "slay", }, },
+			},
+		},
+		off = { isEnabled = false, commands = { ["/kickall"] = {}, }, },
+	},
+	autoCompleteCommand = function(word)
+		if ("/kick"):find(word, 1, true) or ("kick"):find(word, 1, true) then
+			return "/kick", { info = "Kick a player.", usage = "<player>", }
+		end
 	end,
 }
 
@@ -118,6 +138,42 @@ assert(#take("CONSOLE_OUTPUT") == 0, "unsubscribed and unpermitted players get n
 connections[moderator].is_open = false
 hooks.Logic()
 assert(state.console_subscribers[connections[moderator]] == nil, "closed connections are dropped")
+-- completion: suggestions for every writer request, the hook only on a rate-limited Tab
+local clock_now = 10
+os.realClock = function() return clock_now end
+connections[admin].is_open = true
+server_console.set_granted(state, 1, true)
+state.console_subscribe(connections[admin], true)
+sent = {}
+state.console_complete(connections[admin], 4, "ki", false)
+local completion = take("CONSOLE_COMPLETION")
+assert(#completion == 1 and completion[1].payload.id == 4 and completion[1].payload.line == nil, "suggest-only reply")
+local names = completion[1].payload.suggestions
+assert(#names == 2 and names[1].name == "/kick" and names[2].name == "/kill", "enabled commands sorted")
+assert(names[1].usage == "<player>", "usage included")
+state.console_complete(connections[admin], 5, "sl", false)
+assert(take("CONSOLE_COMPLETION")[1].payload.suggestions[1].name == "/kill", "aliases match")
+state.console_complete(connections[admin], 6, "kick bo", true)
+completion = take("CONSOLE_COMPLETION")[1].payload
+assert(completion.line == "/kick bo" and #completion.suggestions == 1, "tab runs ConsoleAutoComplete")
+state.console_complete(connections[admin], 7, "kick bo", true)
+assert(take("CONSOLE_COMPLETION")[1].payload.line == nil, "tab rate limited")
+clock_now = clock_now + 1
+state.console_complete(connections[admin], 8, "kick [", true)
+assert(take("CONSOLE_COMPLETION")[1].payload.line == nil, "hook error still replies")
+state.console_subscribe(connections[guest], false)
+state.console_complete(connections[guest], 9, "ki", true)
+assert(#take("CONSOLE_COMPLETION") == 0, "non-subscribers get no reply")
+state.console_subscribe(connections[guest], true)
+sent = {}
+state.console_complete(connections[guest], 9, "ki", true)
+completion = take("CONSOLE_COMPLETION")[1].payload
+assert(#completion.suggestions == 0 and completion.line == nil, "no completion without write access")
+state.console_subscribe(connections[admin], false)
+state.console_subscribe(connections[guest], false)
+server_console.set_granted(state, 1, false)
+os.realClock = nil
+
 os.remove(server_console.GRANTS_PATH)
 io.stdout:write("server_console_test: ok\n")
 
@@ -128,7 +184,7 @@ _G.srcIntegrationNative = {
 	drainConsoleOutput = function()
 		local output = native_output
 		native_output = { text = "", dropped = 0, }
-		return output
+		return output.text, output.dropped
 	end,
 }
 local plain_print = function() end

@@ -297,6 +297,6 @@ function vehicleTypes.clone(sourceRef, targetIndex, overrides) end
 ---@field drainSrcPackets fun(): { packets: { address: string, port: integer, data: string }[], vanillaPending: boolean, drained: integer } Take queued SRC UDP packets.
 ---@field udpStats fun(): { eagain: number, sndbuf: integer, rcvbuf: integer }
 ---@field currentPacketEndpoint fun(): { address: string, port: integer } Source of the packet the game is processing.
----@field drainConsoleOutput fun(): { text: string, dropped: integer }? Take captured stdout since the last call; `dropped` counts bytes discarded because the 1 MiB buffer filled. Nil when stdout capture could not start (older rs_utils returns no function at all).
+---@field drainConsoleOutput fun(): (string?, integer) Take captured stdout since the last call. Returns `text, dropped`: `dropped` counts bytes discarded because the 1 MiB buffer filled; `text` is nil when stdout capture could not start (older rs_utils returns no function at all).
 ---@type SrcIntegrationNative
 srcIntegrationNative = nil
