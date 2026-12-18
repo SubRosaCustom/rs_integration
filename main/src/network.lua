@@ -328,6 +328,8 @@ function network.refresh(state, plugin_name)
 				runtimeID = state.runtime_id,
 				disallowedPaths = state.config.disallowedPaths,
 				disableClientTiremarks = state.config.disableClientTiremarks == true,
+				disableResourcePacks = state.config.disableResourcePacks == true,
+				disableShaderPacks = state.config.disableShaderPacks == true,
 				disableDiscordJoin = state.config.disableDiscordJoin == true,
 				hideDiscordDetails = state.config.hideDiscordDetails == true,
 				syncGeneration = generation,

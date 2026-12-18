@@ -9,6 +9,8 @@
 ---@field enabled boolean Defaults to true.
 ---@field disallowNonSRCPlayers boolean Defaults to false; enforces SRC admission after the grace period.
 ---@field disableClientTiremarks boolean Defaults to false; disables SRC tiremarks for this server session, overriding the local preference.
+---@field disableResourcePacks boolean Defaults to false; turns off every local resource pack for this server session. Server-synced replacements still apply.
+---@field disableShaderPacks boolean Defaults to false; turns off custom local shader packs for this server session. Built-in shaders and a server `shaderpack/` still apply.
 ---@field disableDiscordJoin boolean Defaults to false; stops clients from publishing a Discord join button or invite for this server session.
 ---@field hideDiscordDetails boolean Defaults to false; hides this server's name, mode, map, and player count from clients' Discord presence for this server session.
 ---@field clientRoot string Defaults to "subrosacustom". Scripts and selected mode/plugin asset owners live here.

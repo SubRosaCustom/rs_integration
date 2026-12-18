@@ -203,12 +203,24 @@ function sync_paths.is_safe_script(path)
 	return extension == ".lua" or extension == ".yml" or extension == ".yaml" or extension == ".json"
 end
 
+-- A server shader pack is the flat shaderpack/ folder; shader files are accepted nowhere else.
+function sync_paths.is_shader_pack_path(path)
+	if not is_relative(path) or path:sub(1, 11) ~= "shaderpack/" or path:find("/", 12, true) then
+		return false
+	end
+	local extension = sync_paths.extension(path)
+	return extension == ".vert" or extension == ".frag" or extension == ".geom"
+end
+
 function sync_paths.is_safe_asset(path)
 	if not is_relative(path) then
 		return false
 	end
 
 	local extension = sync_paths.extension(path)
+	if extension == ".vert" or extension == ".frag" or extension == ".geom" then
+		return sync_paths.is_shader_pack_path(path)
+	end
 	local is_supported = extension == ".csx"
 		or extension == ".sbc"
 		or extension == ".sbl"

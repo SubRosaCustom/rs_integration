@@ -4,6 +4,11 @@ local config = require("main.src.config")
 local first = config.resolve({ disallowedPaths = { "data/model/head.cmo", "data/car.sbv", "data/car.sbv" } })
 assert(#first.disallowedPaths == 2)
 assert(first.disallowedPaths[1] == "data/car.sbv")
+for _, key in ipairs({ "disableResourcePacks", "disableShaderPacks" }) do
+ assert(config.DEFAULTS[key] == false and config.resolve({})[key] == false)
+ assert(config.resolve({ [key] = true })[key] == true)
+ assert(config.resolve({ [key] = "true" })[key] == false)
+end
 local second = config.resolve({})
 assert(#second.disallowedPaths == 0 and #config.DEFAULTS.disallowedPaths == 0)
 for _, path in ipairs({ "../head.cmo", "/data/head.cmo", "data\\head.cmo", "C:/data/head.cmo", "data//head.cmo", "data/a.", "data/a ", "data/a\0b" }) do

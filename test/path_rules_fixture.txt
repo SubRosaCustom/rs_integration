@@ -120,3 +120,14 @@ asset reject texture/title.png
 asset reject TEXTURE/BOX.PNG
 asset reject TEXTURE/CASH_DOLLAR.PNG
 asset reject TEXTURE/CASH_FIFTY.PNG
+asset accept shaderpack/world.frag
+asset accept shaderpack/shadow_volume.geom
+asset accept shaderpack/WORLD.VERT
+asset accept shaderpack/clouds.frag
+asset reject shaderpack/sub/world.frag
+asset reject data/shaderpack/world.frag
+asset reject world.frag
+asset reject Shaderpack/world.frag
+asset reject shaderpack/world.glsl
+asset reject shaderpack/../world.frag
+asset reject shaderpack/

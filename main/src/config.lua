@@ -50,6 +50,8 @@ config.DEFAULTS = {
 	enabled = true,
 	disallowNonSRCPlayers = false,
 	disableClientTiremarks = false,
+	disableResourcePacks = false,
+	disableShaderPacks = false,
 	disableDiscordJoin = false,
 	hideDiscordDetails = false,
 	enableRemoteConsole = false,
@@ -110,6 +112,12 @@ function config.resolve(raw)
 
 	if type(raw.disableClientTiremarks) == "boolean" then
 		resolved.disableClientTiremarks = raw.disableClientTiremarks
+	end
+	if type(raw.disableResourcePacks) == "boolean" then
+		resolved.disableResourcePacks = raw.disableResourcePacks
+	end
+	if type(raw.disableShaderPacks) == "boolean" then
+		resolved.disableShaderPacks = raw.disableShaderPacks
 	end
 
 	if type(raw.disableDiscordJoin) == "boolean" then

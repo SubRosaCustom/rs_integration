@@ -29,6 +29,8 @@ local function build(state)
 			bundles = bundle_metadata_list(state),
 			disallowedPaths = state.config.disallowedPaths,
 			disableClientTiremarks = state.config.disableClientTiremarks == true,
+			disableResourcePacks = state.config.disableResourcePacks == true,
+			disableShaderPacks = state.config.disableShaderPacks == true,
 			disableDiscordJoin = state.config.disableDiscordJoin == true,
 			hideDiscordDetails = state.config.hideDiscordDetails == true,
 			loadedLevel = state.loaded_level,
@@ -49,6 +51,8 @@ function index_response.bytes(state)
 		and cache.sync_bundles == state.sync_bundles
 		and cache.disallowed_paths == config.disallowedPaths
 		and cache.tiremarks == config.disableClientTiremarks
+		and cache.resourcePacks == config.disableResourcePacks
+		and cache.shaderPacks == config.disableShaderPacks
 		and cache.discord_join == config.disableDiscordJoin
 		and cache.discord_details == config.hideDiscordDetails
 		and cache.loaded_level == state.loaded_level
@@ -64,6 +68,8 @@ function index_response.bytes(state)
 		sync_bundles = state.sync_bundles,
 		disallowed_paths = config.disallowedPaths,
 		tiremarks = config.disableClientTiremarks,
+		resourcePacks = config.disableResourcePacks,
+		shaderPacks = config.disableShaderPacks,
 		discord_join = config.disableDiscordJoin,
 		discord_details = config.hideDiscordDetails,
 		loaded_level = state.loaded_level,
