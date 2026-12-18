@@ -161,11 +161,26 @@ function src.setItemTypeFireSounds(indexOrType, soundPaths, player) end
 function src.syncCustomVehicleTypes(player) end
 
 ---Assign a client-side model to a vehicle type and sync it.
+---Clears any client model set by src.setClientVehicleTypeModel or vehicleTypes.new for this type.
+---Prefer src.setClientVehicleTypeModel, which keeps the server model and checks the client model against it.
 ---@param indexOrType integer|VehicleType A stock (0-16) or custom (17-127) vehicle type. Stock overrides are client-visual and restored when the client resets sync.
 ---@param modelName string Bare SBV name, without path or extension. Requires server file data/<name>.sbv.
 ---@param player? Player Limits the immediate send only. Shared assignment state changes for future syncs; nil broadcasts.
 ---@return integer|boolean sent
 function src.setVehicleTypeModel(indexOrType, modelName, player) end
+
+---Assign a model that only SRC clients render, leaving the server's SBV (collision, damage bonds,
+---physics) unchanged. Takes priority over the type's server model for what clients load.
+---The client SBV may differ freely in render geometry and in collision vertices, input edges and
+---collision faces, since clients run no vehicle physics. It must match the server SBV's window count and
+---its attachment count and types. A client that finds a mismatch fails its sync with a message naming
+---both files. Both files must exist in the server's data/ folder and are synced to clients.
+---Stock types (0-16) need a stock SBV to match, so procedural stock types are rejected by the client.
+---@param indexOrType integer|VehicleType A stock (0-16) or custom (17-127) vehicle type. Stock overrides are client-visual and restored when the client resets sync.
+---@param modelName string Bare SBV name, without path or extension. Requires server file data/<name>.sbv.
+---@param player? Player Limits the immediate send only. Shared assignment state changes for future syncs; nil broadcasts.
+---@return integer|boolean sent
+function src.setClientVehicleTypeModel(indexOrType, modelName, player) end
 
 ---Assign client-side engine audio to a vehicle type and sync it.
 ---@param indexOrType integer|VehicleType The vehicle type to assign to (0-127).
@@ -268,8 +283,9 @@ function itemTypes.clone(sourceRef, targetIndex, overrides) end
 ---@param wheelRadius? number Positive wheel radius. Defaults to 0.3125.
 ---@param wheelMass? number Positive wheel mass. Defaults to 12.
 ---@param index? integer The custom slot to use (17-127). Auto-allocated when omitted.
+---@param clientModel? string Bare SBV name that SRC clients render instead of `model`; see src.setClientVehicleTypeModel for the matching rules. Requires data/<name>.sbv on the server.
 ---@return VehicleType vehicleType The created vehicle type.
-function vehicleTypes.new(name, controllableState, usesExternalModel, price, mass, acceleration, model, numSeats, seatPos, audio, wheelRadius, wheelMass, index) end
+function vehicleTypes.new(name, controllableState, usesExternalModel, price, mass, acceleration, model, numSeats, seatPos, audio, wheelRadius, wheelMass, index, clientModel) end
 
 ---Clone an existing vehicle type into a custom slot (17-127), optionally
 ---overriding definition fields, and sync it to SRC clients.

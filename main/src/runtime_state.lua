@@ -55,6 +55,7 @@ local function new_state()
 		next_custom_vehicle_type_index = 17,
 		vehicle_type_init_hook_ran = false,
 		vehicle_type_model_assignments = {},
+		vehicle_type_client_model_assignments = {},
 		vehicle_type_audio_assignments = {},
 		human_models_api_installed = false,
 		human_accessories_api_installed = false,

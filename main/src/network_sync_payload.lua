@@ -335,10 +335,18 @@ local function send_initial_custom_vehicle_sync(state, connection)
 
 				local model_assignments = state.vehicle_type_model_assignments
 				if type(model_assignments) == "table" then
-					for idx, model_name in pairs(model_assignments) do
+					for idx in pairs(model_assignments) do
 						if defined_types[idx] then
-							queue_vehicle_type_model_frame(state, connection, idx, model_name)
+							queue_vehicle_type_model_frame(state, connection, idx,
+								vehicle_types.client_model(state, idx))
 						end
+					end
+				end
+
+				-- stock types are not in the custom list but can carry a client model
+				for idx, client_model in pairs(state.vehicle_type_client_model_assignments) do
+					if not defined_types[idx] then
+						queue_vehicle_type_model_frame(state, connection, idx, client_model)
 					end
 				end
 

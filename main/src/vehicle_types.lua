@@ -269,7 +269,7 @@ local function read_source_wheel_mass(address)
 end
 
 local function build_definition(name, controllable_state, uses_external_model, price, mass, acceleration, model,
-		seat_count, seat_positions, audio, wheel_radius, wheel_mass, index)
+		seat_count, seat_positions, audio, wheel_radius, wheel_mass, index, client_model)
 	assert(type(name) == "string" and name ~= "", "vehicleTypes.new: name must be a non-empty string")
 	assert(type(controllable_state) == "number", "vehicleTypes.new: controllableState must be a number")
 	assert(type(uses_external_model) == "boolean" or type(uses_external_model) == "number",
@@ -292,6 +292,7 @@ local function build_definition(name, controllable_state, uses_external_model, p
 		mass = mass,
 		acceleration = acceleration,
 		model = validate_model(model),
+		clientModel = client_model ~= nil and validate_model(client_model) or nil,
 		numSeats = normalized_seat_count,
 		seatPos = normalize_seat_positions(normalized_seat_count, seat_positions),
 		audio = normalize_audio(audio),
@@ -327,6 +328,11 @@ local function finalize_vehicle_type_definition(target_type, definition, address
 	memory.writeInt(address + OFFSET_NUM_SEATS, definition.numSeats)
 	write_seat_positions(address, definition.seatPos)
 	srcIntegrationNative.setupObjectTypeWeight(target_index)
+end
+
+-- what clients render: the client model when one is set, otherwise the server model
+function vehicle_types.client_model(state, index)
+	return state.vehicle_type_client_model_assignments[index] or state.vehicle_type_model_assignments[index]
 end
 
 function vehicle_types.build_sync_payload(state)
@@ -381,11 +387,13 @@ local function record_definition(state, definition, source_index)
 		numSeats = definition.numSeats,
 		seatPos = definition.seatPos,
 		model = definition.model,
+		clientModel = definition.clientModel,
 		audio = definition.audio,
 		wheelRadius = definition.wheelRadius,
 		wheelMass = definition.wheelMass,
 	}
 	state.vehicle_type_model_assignments[definition.index] = definition.model
+	state.vehicle_type_client_model_assignments[definition.index] = definition.clientModel
 	state.vehicle_type_audio_assignments[definition.index] = definition.audio
 end
 
@@ -419,16 +427,17 @@ local function construct_vehicle_type(state, src, definition, source_index)
 	broadcast_custom_vehicle_types(state, src)
 
 	local network_sync_payload = require("main.src.network_sync_payload")
-	network_sync_payload.send_vehicle_type_model(state, nil, target_index, definition.model)
+	network_sync_payload.send_vehicle_type_model(state, nil, target_index,
+		vehicle_types.client_model(state, target_index))
 	network_sync_payload.send_vehicle_type_audio(state, nil, target_index, definition.audio)
 
 	return target_type
 end
 
 local function new_vehicle_type(state, src, name, controllable_state, uses_external_model, price, mass, acceleration,
-		model, seat_count, seat_positions, audio, wheel_radius, wheel_mass, index)
+		model, seat_count, seat_positions, audio, wheel_radius, wheel_mass, index, client_model)
 	local definition = build_definition(name, controllable_state, uses_external_model, price, mass, acceleration, model,
-			seat_count, seat_positions, audio, wheel_radius, wheel_mass, index)
+			seat_count, seat_positions, audio, wheel_radius, wheel_mass, index, client_model)
 	return construct_vehicle_type(state, src, definition, -1)
 end
 
@@ -456,6 +465,7 @@ local function clone_vehicle_type(state, src, source_ref, target_index_or_overri
 		mass = safe_read(source_type, "mass"),
 		acceleration = safe_read(source_type, "acceleration") or memory.readFloat(source_address + OFFSET_ACCELERATION),
 		model = state.vehicle_type_model_assignments[source_index] or safe_read(source_type, "name"),
+		clientModel = state.vehicle_type_client_model_assignments[source_index],
 		numSeats = source_seat_count,
 		seatPos = read_seat_positions(source_address),
 		audio = state.vehicle_type_audio_assignments[source_index] or safe_read(source_type, "name"),
@@ -467,9 +477,15 @@ local function clone_vehicle_type(state, src, source_ref, target_index_or_overri
 		for key, value in pairs(overrides) do
 			if key == "seatPos" then
 				source_definition.seatPos = value
-			elseif source_definition[key] ~= nil or key == "index" or key == "audio" or key == "model" then
+			elseif source_definition[key] ~= nil or key == "index" or key == "audio" or key == "model"
+				or key == "clientModel" then
 				source_definition[key] = value
 			end
+		end
+
+		-- the source's client model was built for the source's server model
+		if overrides.model ~= nil and overrides.clientModel == nil then
+			source_definition.clientModel = nil
 		end
 	end
 
@@ -486,7 +502,8 @@ local function clone_vehicle_type(state, src, source_ref, target_index_or_overri
 		source_definition.audio,
 		source_definition.wheelRadius,
 		source_definition.wheelMass,
-		source_definition.index
+		source_definition.index,
+		source_definition.clientModel
 	)
 
 	return construct_vehicle_type(state, src, definition, source_index)
@@ -516,9 +533,9 @@ function vehicle_types.install(state, src)
 	end
 
 	vehicleTypes.new = function(name, controllable_state, uses_external_model, price, mass, acceleration, model,
-			seat_count, seat_positions, audio, wheel_radius, wheel_mass, index)
+			seat_count, seat_positions, audio, wheel_radius, wheel_mass, index, client_model)
 		return new_vehicle_type(state, src, name, controllable_state, uses_external_model, price, mass, acceleration, model,
-			seat_count, seat_positions, audio, wheel_radius, wheel_mass, index)
+			seat_count, seat_positions, audio, wheel_radius, wheel_mass, index, client_model)
 	end
 
 	vehicleTypes.clone = function(source_ref, target_index_or_overrides, overrides)
@@ -550,9 +567,34 @@ function vehicle_types.install(state, src)
 
 				local normalized_model = validate_model(model_name)
 				state.vehicle_type_model_assignments[target_index] = normalized_model
+				state.vehicle_type_client_model_assignments[target_index] = nil
 				local entry = state.custom_vehicle_types_by_index[target_index]
 				if entry then
 					entry.model = normalized_model
+					entry.clientModel = nil
+				end
+
+				local network_sync_payload = require("main.src.network_sync_payload")
+				return network_sync_payload.send_vehicle_type_model(state, player, target_index, normalized_model)
+			end
+		end
+
+		if type(src.setClientVehicleTypeModel) ~= "function" then
+			src.setClientVehicleTypeModel = function(index_or_type, model_name, player)
+				local target_index = get_vehicle_type_index(index_or_type)
+				assert(type(target_index) == "number",
+					"src.setClientVehicleTypeModel(indexOrVehicleType, modelName, player?): first arg must be number or VehicleType")
+				if player ~= nil then
+					assert(type(player) == "userdata" and player.class == "Player",
+						"src.setClientVehicleTypeModel: player must be Player or nil")
+					assert(not player.isBot, "src.setClientVehicleTypeModel: player cannot be a bot")
+				end
+
+				local normalized_model = validate_model(model_name)
+				state.vehicle_type_client_model_assignments[target_index] = normalized_model
+				local entry = state.custom_vehicle_types_by_index[target_index]
+				if entry then
+					entry.clientModel = normalized_model
 				end
 
 				local network_sync_payload = require("main.src.network_sync_payload")

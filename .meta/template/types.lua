@@ -234,7 +234,8 @@ end
 ---@field price integer?
 ---@field mass number?
 ---@field acceleration number?
----@field model string? Bare SBV name without directory or extension; requires data/<name>.sbv in the server working directory.
+---@field model string? Bare SBV name without directory or extension; requires data/<name>.sbv in the server working directory. Without `clientModel`, the clone does not inherit the source's client model.
+---@field clientModel string? Bare SBV name that SRC clients render instead of `model`; see src.setClientVehicleTypeModel for the matching rules.
 ---@field numSeats integer? The number of seats, 0-8.
 ---@field seatPos (Vector|SrcSeatPosition)[]? One position per seat; native Vectors and tables are accepted.
 ---@field audio string? The engine audio reference name.

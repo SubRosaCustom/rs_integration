@@ -15,6 +15,14 @@ local snapshot = item_types.build_sync_payload({
 })
 assert(snapshot.itemTypes[1].index == 46 and snapshot.itemTypes[2].index == 48)
 assert(snapshot.binRaw == string.rep("a", 0x13D0) .. string.rep("b", 0x13D0))
+local vehicle_state = {
+ custom_vehicle_types_by_index = { [20] = { index = 20, model = "simple", clientModel = "detailed", }, },
+ vehicle_type_model_assignments = { [20] = "simple", [21] = "plain", },
+ vehicle_type_client_model_assignments = { [20] = "detailed", },
+}
+assert(vehicle_types.build_sync_payload(vehicle_state).vehicleTypes[1].clientModel == "detailed")
+assert(vehicle_types.client_model(vehicle_state, 20) == "detailed")
+assert(vehicle_types.client_model(vehicle_state, 21) == "plain")
 print("type snapshot contract passed")
 
 local state = {
