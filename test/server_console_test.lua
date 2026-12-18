@@ -69,7 +69,7 @@ local network = {
 		return connection.player
 	end,
 }
-local state = { config = {}, }
+local state = { config = { enableRemoteConsole = true, }, }
 
 local server_console = require("main.src.server_console")
 server_console.GRANTS_PATH = os.tmpname()
@@ -174,6 +174,23 @@ state.console_subscribe(connections[guest], false)
 server_console.set_granted(state, 1, false)
 os.realClock = nil
 
+-- disabled by config: granted players are refused everything
+state.config.enableRemoteConsole = false
+connections[admin].is_open = true
+server_console.set_granted(state, 1, true)
+sent = {}
+state.console_subscribe(connections[admin], true)
+access = take("CONSOLE_ACCESS")
+assert(#access == 1 and access[1].payload.canRead == false and access[1].payload.canWrite == false, "disabled console refuses grants")
+state.console_complete(connections[admin], 10, "ki", true)
+completion = take("CONSOLE_COMPLETION")[1].payload
+assert(#completion.suggestions == 0 and completion.line == nil, "disabled console gives no completion")
+local inputs_before = #console_inputs
+state.console_input(connections[admin], "status")
+assert(#console_inputs == inputs_before, "disabled console runs nothing")
+state.console_subscribe(connections[admin], false)
+state.config.enableRemoteConsole = true
+
 os.remove(server_console.GRANTS_PATH)
 io.stdout:write("server_console_test: ok\n")
 
@@ -190,7 +207,7 @@ _G.srcIntegrationNative = {
 local plain_print = function() end
 _G.print = plain_print
 hooks = {}
-local native_state = { config = {}, }
+local native_state = { config = { enableRemoteConsole = true, }, }
 local native_console = require("main.src.server_console")
 native_console.GRANTS_PATH = os.tmpname()
 local native_grants = assert(io.open(native_console.GRANTS_PATH, "wb"))

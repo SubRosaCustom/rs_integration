@@ -88,7 +88,8 @@ function server_console.set_granted(state, phone_number, granted)
 end
 
 function server_console.access(state, player)
-	local granted = server_console.is_granted(state, player.phoneNumber)
+	-- off by default: a grant gives host-level access, so the operator must opt in
+	local granted = state.config.enableRemoteConsole == true and server_console.is_granted(state, player.phoneNumber)
 	return granted, granted
 end
 

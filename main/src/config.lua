@@ -52,6 +52,7 @@ config.DEFAULTS = {
 	disableClientTiremarks = false,
 	disableDiscordJoin = false,
 	hideDiscordDetails = false,
+	enableRemoteConsole = false,
 	disallowedPaths = {},
 	clientRoot = "subrosacustom",
 	motd = "",
@@ -117,6 +118,10 @@ function config.resolve(raw)
 
 	if type(raw.hideDiscordDetails) == "boolean" then
 		resolved.hideDiscordDetails = raw.hideDiscordDetails
+	end
+
+	if type(raw.enableRemoteConsole) == "boolean" then
+		resolved.enableRemoteConsole = raw.enableRemoteConsole
 	end
 
 	if raw.disallowedPaths ~= nil then

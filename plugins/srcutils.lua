@@ -153,6 +153,9 @@ plugin.commands["/srcrefresh"] = {
 		if not changed then
 			message = "SRC refresh: no content changes, clients not notified"
 		end
+		if granted and state.config.enableRemoteConsole ~= true then
+			message = message .. "; set enableRemoteConsole = true in config.src to enable the remote console"
+		end
 		message_player(ply, message)
 	end,
 }
