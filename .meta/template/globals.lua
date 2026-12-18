@@ -314,5 +314,7 @@ function vehicleTypes.clone(sourceRef, targetIndex, overrides) end
 ---@field udpStats fun(): { eagain: number, sndbuf: integer, rcvbuf: integer }
 ---@field currentPacketEndpoint fun(): { address: string, port: integer } Source of the packet the game is processing.
 ---@field drainConsoleOutput fun(): (string?, integer) Take captured stdout since the last call. Returns `text, dropped`: `dropped` counts bytes discarded because the 1 MiB buffer filled; `text` is nil when stdout capture could not start (older rs_utils returns no function at all).
+---@field consoleIdentity? fun(path: string): (string, string) Load or create the remote console X25519 identity key file (mode 0600). Returns the base64 public key and its fingerprint. Errors when the file is malformed. Absent in rs_utils without console crypto.
+---@field newConsoleHandshake? fun(): SrcConsoleHandshake Start a hybrid X25519 + ML-KEM-768 console session. Errors when `consoleIdentity` has not loaded a key.
 ---@type SrcIntegrationNative
 srcIntegrationNative = nil

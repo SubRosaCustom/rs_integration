@@ -174,6 +174,11 @@ plugin.commands["/remoteConsole"] = {
 		end
 	end,
 	call = function(ply, _, args)
+		-- remote console lines run as the console too; a grant must come from the host terminal
+		if server_console.is_remote_input(state) then
+			message_player(ply, "/remoteConsole can only be used from the server terminal")
+			return
+		end
 		assert(#args >= 1, "usage")
 		-- like /mod: only accounts the server knows, online or not, so a typo cannot grant a stranger
 		local acc = findOneAccount(table.remove(args, 1))

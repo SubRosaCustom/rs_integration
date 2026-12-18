@@ -241,3 +241,14 @@ end
 ---@field audio string? The engine audio reference name.
 ---@field wheelRadius number?
 ---@field wheelMass number?
+
+---One remote console key exchange offer. Accepts a single client reply.
+---@class SrcConsoleHandshake
+---@field x25519 string Base64 ephemeral X25519 public key (read-only).
+---@field mlkem string Base64 ML-KEM-768 public key (read-only).
+---@field accept fun(self: SrcConsoleHandshake, client: string, ciphertext: string): (SrcConsoleChannel?, string?) Finish the exchange; returns nil and "handshake rejected" on bad input.
+
+---Encrypted, in-order remote console channel.
+---@class SrcConsoleChannel
+---@field seal fun(self: SrcConsoleChannel, text: string): string Encrypt the next outgoing frame; returns base64.
+---@field open fun(self: SrcConsoleChannel, box: string): string? Decrypt the next incoming frame; nil when it fails authentication or is out of order.

@@ -232,17 +232,17 @@ local function handle_console_subscribe(state, connection, payload)
 	end
 end
 
-local function handle_console_complete(state, connection, payload)
-	local client = require_hello(state, connection, "CONSOLE_COMPLETE")
-	if client and state.console_complete and refresh_client_player_binding(state, connection, client) then
-		state.console_complete(connection, payload.id, payload.line, payload.tab)
+local function handle_console_key(state, connection, payload)
+	local client = require_hello(state, connection, "CONSOLE_KEY")
+	if client and state.console_key and refresh_client_player_binding(state, connection, client) then
+		state.console_key(connection, payload.x25519, payload.ciphertext)
 	end
 end
 
-local function handle_console_input(state, connection, payload)
-	local client = require_hello(state, connection, "CONSOLE_INPUT")
-	if client and state.console_input and refresh_client_player_binding(state, connection, client) then
-		state.console_input(connection, payload.line)
+local function handle_console_sealed(state, connection, payload)
+	local client = require_hello(state, connection, "CONSOLE_SEALED")
+	if client and state.console_sealed and refresh_client_player_binding(state, connection, client) then
+		state.console_sealed(connection, payload.box)
 	end
 end
 
@@ -256,8 +256,8 @@ local FRAME_HANDLERS = {
 	EVENTS_UDP_READY = handle_udp_ready,
 	ERROR_REPORT = handle_error_report,
 	CONSOLE_SUBSCRIBE = handle_console_subscribe,
-	CONSOLE_INPUT = handle_console_input,
-	CONSOLE_COMPLETE = handle_console_complete,
+	CONSOLE_KEY = handle_console_key,
+	CONSOLE_SEALED = handle_console_sealed,
 }
 
 local function handle_frame(state, connection, frame)

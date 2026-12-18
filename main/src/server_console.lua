@@ -1,5 +1,7 @@
 -- Remote server console for SRC clients: mirrors Lua print output to permitted
 -- clients and runs their input through the ConsoleInput hook, like the real console.
+-- Output, input and completion travel sealed (CONSOLE_SEALED) after a hybrid
+-- X25519 + ML-KEM-768 handshake done natively by rs_utils; see README.md.
 local json = require("main.json")
 local log = require("main.src.log")
 local network_session = require("main.src.network_session")
@@ -15,6 +17,14 @@ local MAX_SUGGESTIONS = 8
 local MAX_SUGGESTION_TEXT = 200
 -- a Tab runs command autoComplete callbacks, some of which scan every account
 local MIN_TAB_INTERVAL = 0.1
+-- completion requests per connection: a burst for fast typing, then a steady rate
+local COMPLETE_BURST = 5
+local COMPLETE_PER_SECOND = 10
+
+local function clock()
+	local real_clock = os.realClock
+	return real_clock and real_clock() or os.clock()
+end
 
 -- head-indexed queues so trimming the oldest entry is O(1)
 local function queue_new()
@@ -41,6 +51,8 @@ end
 
 -- in the server working directory, beside RosaServerCore's admin-persistence.json
 server_console.GRANTS_PATH = "remoteConsole.json"
+-- the server identity secret clients pin; created owner-only on first use
+server_console.KEY_PATH = "remoteConsole.key"
 
 -- grants are keyed by phone number string; nothing else (admin, moderator) implies access
 local function load_grants()
@@ -87,10 +99,19 @@ function server_console.set_granted(state, phone_number, granted)
 	return granted
 end
 
-function server_console.access(state, player)
+local function enabled(state)
 	-- off by default: a grant gives host-level access, so the operator must opt in
-	local granted = state.config.enableRemoteConsole == true and server_console.is_granted(state, player.phoneNumber)
+	return state.config.enableRemoteConsole == true
+end
+
+function server_console.access(state, player)
+	local granted = enabled(state) and server_console.is_granted(state, player.phoneNumber)
 	return granted, granted
+end
+
+---True while a remote console line runs, so terminal-only commands can refuse it.
+function server_console.is_remote_input(state)
+	return state.console_remote_input == true
 end
 
 local function append_pending(subscriber, text)
@@ -110,7 +131,8 @@ local function append_history(state, subscriber)
 end
 
 local function capture(state, text)
-	if text == "" then
+	-- nothing written while disabled may reach a reader once it is enabled
+	if text == "" or not enabled(state) then
 		return
 	end
 	local history = state.console_history
@@ -125,10 +147,81 @@ local function capture(state, text)
 	end
 end
 
-local function send_access(state, connection, subscriber)
-	network_session.enqueue_frame(state, connection, "CONSOLE_ACCESS", {
+local crypto_warnings = {}
+
+local function native_library()
+	return rawget(_G, "srcIntegrationNative")
+end
+
+-- loads or creates the identity once; nil while rs_utils lacks console crypto or the key fails
+local function identity(state)
+	if state.console_identity then
+		return state.console_identity
+	end
+	local native = native_library()
+	if not (native and native.consoleIdentity and native.newConsoleHandshake) then
+		log.warn_limited(crypto_warnings, "native", "remote console needs an rs_utils build with console crypto")
+		return nil
+	end
+	-- the key file is external state: report a bad one and keep the console closed
+	local ok, public_key, fingerprint = pcall(native.consoleIdentity, server_console.KEY_PATH)
+	if not ok then
+		log.warn_limited(crypto_warnings, "key", "remote console key unavailable: %s", tostring(public_key))
+		return nil
+	end
+	state.console_identity = public_key
+	print(string.format("[SRC console] key fingerprint: %s", fingerprint))
+	return public_key
+end
+
+local function send_access(state, connection, subscriber, error_text)
+	local payload = {
 		canRead = subscriber.can_read,
 		canWrite = subscriber.can_write,
+		error = error_text,
+	}
+	-- fresh session keys go with the access change that needs them
+	local handshake = subscriber.handshake
+	if handshake and not subscriber.offered then
+		subscriber.offered = true
+		payload.identity = state.console_identity
+		payload.x25519 = handshake.x25519
+		payload.mlkem = handshake.mlkem
+	end
+	network_session.enqueue_frame(state, connection, "CONSOLE_ACCESS", payload)
+end
+
+-- a reader needs a channel before anything is sent; without crypto it gets no access
+local function start_session(state, subscriber)
+	subscriber.channel = nil
+	subscriber.handshake = nil
+	subscriber.offered = false
+	if not subscriber.can_read then
+		return nil
+	end
+	if not identity(state) then
+		-- stays closed until the client subscribes again, so ticks don't retry and resend
+		subscriber.unavailable = true
+		subscriber.can_read, subscriber.can_write = false, false
+		return "server console encryption is unavailable"
+	end
+	subscriber.handshake = native_library().newConsoleHandshake()
+	return nil
+end
+
+local function send_sealed(state, connection, subscriber, frame_type, payload)
+	local inner = json.encode({ type = frame_type, payload = payload, })
+	network_session.enqueue_frame(state, connection, "CONSOLE_SEALED", { box = subscriber.channel:seal(inner), })
+end
+
+-- a forged or broken frame ends the session; the client must subscribe again
+local function fail_session(state, connection, reason)
+	log.warn_limited(crypto_warnings, reason, "remote console session closed: %s", reason)
+	state.console_subscribers[connection] = nil
+	network_session.enqueue_frame(state, connection, "CONSOLE_ACCESS", {
+		canRead = false,
+		canWrite = false,
+		error = reason,
 	})
 end
 
@@ -153,7 +246,7 @@ local function flush(state, connection, subscriber)
 			parts[#parts + 1] = text
 			size = size + #text
 		end
-		network_session.enqueue_frame(state, connection, "CONSOLE_OUTPUT", {text = table.concat(parts)})
+		send_sealed(state, connection, subscriber, "CONSOLE_OUTPUT", { text = table.concat(parts), })
 		sent = sent + size
 	end
 end
@@ -175,6 +268,9 @@ local function drain_native()
 end
 
 local function tick(state, network)
+	if not enabled(state) and queue_count(state.console_history) > 0 then
+		state.console_history = queue_new()
+	end
 	if state.console_native then
 		local text, dropped = drain_native()
 		if dropped > 0 then
@@ -190,16 +286,23 @@ local function tick(state, network)
 			state.console_subscribers[connection] = nil
 		else
 			local can_read, can_write = server_console.access(state, player)
-			if can_read ~= subscriber.can_read or can_write ~= subscriber.can_write then
-				if can_read and not subscriber.can_read then
-					append_history(state, subscriber)
-				elseif not can_read then
-					subscriber.pending = queue_new()
-				end
-				subscriber.can_read, subscriber.can_write = can_read, can_write
-				send_access(state, connection, subscriber)
+			if subscriber.unavailable then
+				can_read, can_write = false, false
 			end
-			if subscriber.can_read then
+			if can_read ~= subscriber.can_read or can_write ~= subscriber.can_write then
+				local error_text
+				local was_reading = subscriber.can_read
+				subscriber.can_read, subscriber.can_write = can_read, can_write
+				if can_read ~= was_reading then
+					subscriber.pending = queue_new()
+					error_text = start_session(state, subscriber)
+					if subscriber.can_read then
+						append_history(state, subscriber)
+					end
+				end
+				send_access(state, connection, subscriber, error_text)
+			end
+			if subscriber.channel then
 				flush(state, connection, subscriber)
 			end
 		end
@@ -219,14 +322,37 @@ local function on_subscribe(state, network, connection, open)
 	local subscriber = {
 		pending = queue_new(),
 		last_tab = -math.huge,
+		complete_tokens = COMPLETE_BURST,
+		complete_refill = clock(),
 		can_read = can_read,
 		can_write = can_write,
 	}
 	state.console_subscribers[connection] = subscriber
-	if can_read then
+	local error_text = start_session(state, subscriber)
+	if subscriber.can_read then
 		append_history(state, subscriber)
 	end
-	send_access(state, connection, subscriber)
+	send_access(state, connection, subscriber, error_text)
+end
+
+local function on_key(state, network, connection, client_public, ciphertext)
+	local player = network.get_connection_player(state, connection)
+	local subscriber = state.console_subscribers[connection]
+	if not player or not player.isActive or not subscriber or not subscriber.offered then
+		return
+	end
+	local handshake = subscriber.handshake
+	if not handshake or type(client_public) ~= "string" or type(ciphertext) ~= "string" then
+		fail_session(state, connection, "unexpected console key")
+		return
+	end
+	subscriber.handshake = nil
+	local channel = handshake:accept(client_public, ciphertext)
+	if not channel then
+		fail_session(state, connection, "console key exchange failed")
+		return
+	end
+	subscriber.channel = channel
 end
 
 local refused_input_warnings = {}
@@ -254,7 +380,13 @@ local function on_input(state, network, connection, line)
 		return
 	end
 	print(string.format("\27[36m[SRC console] %s (%s):\27[0m %s", sanitize(player.name), tostring(player.phoneNumber), line))
-	hook.run("ConsoleInput", line)
+	state.console_remote_input = true
+	-- the flag must not outlive the line, even when a command raises
+	local ok, err = pcall(hook.run, "ConsoleInput", line)
+	state.console_remote_input = false
+	if not ok then
+		error(err, 0)
+	end
 end
 
 -- RosaServerCore treats the leading / of a command name as optional
@@ -316,11 +448,6 @@ end
 
 local completion_warnings = {}
 
-local function clock()
-	local real_clock = os.realClock
-	return real_clock and real_clock() or os.clock()
-end
-
 -- always replies, so the client never waits on a request; line is set only for a Tab
 local function on_complete(state, network, connection, id, line, tab)
 	local player = network.get_connection_player(state, connection)
@@ -328,6 +455,15 @@ local function on_complete(state, network, connection, id, line, tab)
 	if not player or not player.isActive or not subscriber or type(line) ~= "string" then
 		return
 	end
+	-- the client debounces; this only bounds a misbehaving one, so excess is dropped
+	local now = clock()
+	subscriber.complete_tokens = math.min(COMPLETE_BURST,
+		subscriber.complete_tokens + (now - subscriber.complete_refill) * COMPLETE_PER_SECOND)
+	subscriber.complete_refill = now
+	if subscriber.complete_tokens < 1 then
+		return
+	end
+	subscriber.complete_tokens = subscriber.complete_tokens - 1
 	local reply = { id = tonumber(id) or 0, suggestions = {}, }
 	local _, can_write = server_console.access(state, player)
 	if can_write then
@@ -339,7 +475,6 @@ local function on_complete(state, network, connection, id, line, tab)
 		else
 			log.warn_limited(completion_warnings, "suggest", "console suggestions failed: %s", tostring(result))
 		end
-		local now = clock()
 		if tab == true and now - subscriber.last_tab >= MIN_TAB_INTERVAL then
 			subscriber.last_tab = now
 			local data = { response = line, }
@@ -351,7 +486,31 @@ local function on_complete(state, network, connection, id, line, tab)
 			end
 		end
 	end
-	network_session.enqueue_frame(state, connection, "CONSOLE_COMPLETION", reply)
+	send_sealed(state, connection, subscriber, "CONSOLE_COMPLETION", reply)
+end
+
+-- only input and completion travel inside the sealed channel from the client
+local function on_sealed(state, network, connection, box)
+	local subscriber = state.console_subscribers[connection]
+	if not subscriber or not subscriber.channel then
+		return
+	end
+	local text = type(box) == "string" and subscriber.channel:open(box)
+	if not text then
+		fail_session(state, connection, "console frame failed authentication")
+		return
+	end
+	local ok, frame = pcall(json.decode, text)
+	if not ok or type(frame) ~= "table" or type(frame.payload) ~= "table" then
+		fail_session(state, connection, "malformed sealed console frame")
+		return
+	end
+	local payload = frame.payload
+	if frame.type == "CONSOLE_INPUT" then
+		on_input(state, network, connection, payload.line)
+	elseif frame.type == "CONSOLE_COMPLETE" then
+		on_complete(state, network, connection, payload.id, payload.line, payload.tab)
+	end
 end
 
 function server_console.install(state, network)
@@ -387,14 +546,14 @@ function server_console.install(state, network)
 	state.console_subscribe = function(connection, open)
 		on_subscribe(state, network, connection, open)
 	end
-	state.console_input = function(connection, line)
-		on_input(state, network, connection, line)
+	state.console_key = function(connection, client_public, ciphertext)
+		on_key(state, network, connection, client_public, ciphertext)
 	end
-	state.console_complete = function(connection, id, line, tab)
-		on_complete(state, network, connection, id, line, tab)
+	state.console_sealed = function(connection, box)
+		on_sealed(state, network, connection, box)
 	end
 
-	-- CONSOLE_SUBSCRIBE, CONSOLE_INPUT and CONSOLE_COMPLETE frames reach the
+	-- CONSOLE_SUBSCRIBE, CONSOLE_KEY and CONSOLE_SEALED frames reach the
 	-- state.console_* callbacks through network_handshake
 	if not state.console_registered then
 		state.console_registered = true
