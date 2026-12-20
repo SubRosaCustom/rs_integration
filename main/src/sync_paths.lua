@@ -231,6 +231,7 @@ function sync_paths.is_safe_asset(path)
 		or extension == ".png"
 		or extension == ".wav"
 		or extension == ".sbv"
+		or extension == ".ttf"
 	if not is_supported then
 		return false
 	end

@@ -68,7 +68,7 @@ asset reject data/x.txt
 asset reject data/x
 asset reject data/x.exe
 asset reject data/x.sbb
-asset reject data/x.ttf
+asset accept data/x.ttf
 asset reject ../x.png
 asset reject data/CON.png
 asset reject texture/box.png
